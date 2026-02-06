@@ -15,4 +15,6 @@ const (
 	OrderDeleteInvalidID   = prefix + "delete_invalid_order_id"
 	OrderDeleteNotFound    = prefix + "delete_not_found"
 	OrderDeleteServerError = prefix + "delete_server_error"
+
+	GetServerError  = prefix + "get_server_error"
 )

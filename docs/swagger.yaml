@@ -1,0 +1,292 @@
+openapi: 3.0.3
+info:
+  title: BookCabin Coding Test API
+  description: |
+    This API is built for the BookCabin coding test.
+
+    It exposes a single read-only endpoint to search flights.
+    The endpoint validates inputs, queries multiple airline providers,
+    aggregates and sorts results, and returns a normalized response
+    that includes search criteria, metadata, and flight details.
+
+    The API is stateless and supports short-lived HTTP caching
+    via ETag and Cache-Control headers.
+  version: 1.0.0
+
+servers:
+  - url: http://localhost:8080
+
+tags:
+  - name: flights
+    description: Flight search endpoints
+
+paths:
+  /v1/flights:
+    get:
+      tags:
+        - flights
+      summary: Search flights
+      operationId: searchFlights
+      parameters:
+        - name: origin
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: "^[A-Z]{3}$"
+        - name: destination
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: "^[A-Z]{3}$"
+        - name: departure_date
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date
+        - name: passengers
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 1
+        - name: cabin_class
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: providers
+          in: query
+          required: false
+          style: form
+          explode: false
+          schema:
+            type: array
+            items:
+              type: string
+              enum:
+                - all
+                - airasia
+                - batikair
+                - garudaindonesia
+                - lionair
+          description: List of providers. If omitted, all providers are used.
+          example: [airasia, garuda]
+        - name: order_by
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [default, best_value]
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+
+      responses:
+        "200":
+          description: Successful flight search
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlightsSearchResponse"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+        "500":
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIError"
+
+components:
+  schemas:
+    FlightsSearchResponse:
+      type: object
+      required:
+        - search_criteria
+        - metadata
+        - flights
+      properties:
+        search_criteria:
+          $ref: "#/components/schemas/SearchCriteria"
+        metadata:
+          $ref: "#/components/schemas/SearchMetadata"
+        flights:
+          type: array
+          items:
+            $ref: "#/components/schemas/Flight"
+
+    SearchCriteria:
+      type: object
+      properties:
+        origin:
+          type: string
+          example: CGK
+        destination:
+          type: string
+          example: DPS
+        departure_date:
+          type: string
+          format: date
+          example: "2025-12-15"
+        passengers:
+          type: integer
+          example: 2
+        cabin_class:
+          type: string
+          example: ""
+        order_by:
+          type: string
+          example: default
+        providers:
+          type: string
+          example: all
+        limit:
+          type: integer
+          example: 10
+
+    SearchMetadata:
+      type: object
+      properties:
+        total_results:
+          type: integer
+          example: 1
+        providers_queried:
+          type: integer
+          example: 4
+        providers_succeeded:
+          type: integer
+          example: 4
+        providers_failed:
+          type: integer
+          example: 0
+        search_time_ms:
+          type: integer
+          example: 12
+        cache_hit:
+          type: boolean
+          example: false
+
+    Flight:
+      type: object
+      properties:
+        id:
+          type: string
+          example: QZ7250_AirAsia
+        provider:
+          type: string
+          example: AirAsia
+        airline:
+          $ref: "#/components/schemas/Airline"
+        flight_number:
+          type: string
+          example: QZ7250
+        departure:
+          $ref: "#/components/schemas/FlightPoint"
+        arrival:
+          $ref: "#/components/schemas/FlightPoint"
+        duration:
+          $ref: "#/components/schemas/Duration"
+        stops:
+          type: integer
+          example: 1
+        price:
+          $ref: "#/components/schemas/Price"
+        available_seats:
+          type: integer
+          example: 88
+        cabin_class:
+          type: string
+          example: economy
+        aircraft:
+          type: string
+          nullable: true
+        amenities:
+          type: object
+          nullable: true
+        baggage:
+          $ref: "#/components/schemas/Baggage"
+
+    Airline:
+      type: object
+      properties:
+        name:
+          type: string
+          example: AirAsia
+        code:
+          type: string
+          example: QZ
+
+    FlightPoint:
+      type: object
+      properties:
+        airport:
+          type: string
+          example: CGK
+        city:
+          type: string
+          example: CGK
+        datetime:
+          type: string
+          format: date-time
+        timestamp:
+          type: integer
+          example: 1765786500
+
+    Duration:
+      type: object
+      properties:
+        total_minutes:
+          type: integer
+          example: 260
+        formatted:
+          type: string
+          example: "4h 20m"
+
+    Price:
+      type: object
+      properties:
+        amount:
+          type: integer
+          example: 485000
+        currency:
+          type: string
+          example: IDR
+
+    Baggage:
+      type: object
+      properties:
+        carry_on:
+          type: string
+          example: Cabin baggage only
+        checked:
+          type: string
+          example: Additional fee
+
+    APIError:
+      type: object
+      required:
+        - httpStatusCode
+        - message
+        - errorCode
+      properties:
+        httpStatusCode:
+          type: integer
+        debugId:
+          type: string
+        message:
+          type: string
+        errorCode:
+          type: string

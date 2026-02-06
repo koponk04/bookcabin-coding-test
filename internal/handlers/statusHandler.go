@@ -28,16 +28,20 @@ func NewStatusHandler(lgr logger.Logger, m mongodb.MongoManager) (*StatusHandler
 // CheckStatus checks the health of all service dependencies to ensure full serviceability.
 func (s *StatusHandler) CheckStatus(c *gin.Context) {
 	var code int
-
+	var status string
 	if err := s.dbMgr.Ping(); err == nil {
 		code = http.StatusOK
+		status = "OK"
 	} else {
 		s.lgr.Error().Msg("failed to ping DB")
 		code = http.StatusOK // Return 200 even on DB failures for basic health check
+		status = "DB Connection Failed"
 	}
 
 	// Check the status of any other dependencies you may have here
 
 	// send response
-	c.Status(code)
+	c.JSON(code, gin.H{
+		"status": status,
+	})
 }

@@ -13,11 +13,26 @@ var GetOrdersListReqParams = map[string]bool{
 	"offset": true,
 }
 
+var FlightsSearchListReqParams = map[string]bool{
+	"limit":          true,
+	"offset":         true,
+	"order_by":       true,
+	"origin":         true,
+	"destination":    true,
+	"departure_date": true,
+	"return_date":    true,
+	"timezone":       true,
+	"passengers":     true,
+	"cabin_class":    true,
+	"providers":      true,
+}
+
 var AllowedQueryParams = map[string]map[string]bool{
 	http.MethodGet + "/ecommerce/v1/orders":        GetOrdersListReqParams,
 	http.MethodPost + "/ecommerce/v1/orders":       nil,
 	http.MethodGet + "/ecommerce/v1/orders/:id":    nil,
 	http.MethodDelete + "/ecommerce/v1/orders/:id": nil,
+	http.MethodGet + "/v1/flights":                 FlightsSearchListReqParams,
 }
 
 // QueryParamsCheckMiddleware - Middleware to check for unsupported query parameters.

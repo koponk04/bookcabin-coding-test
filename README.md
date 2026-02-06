@@ -1,150 +1,263 @@
-# REST API microservice in Go
+# Search API
 
-[![Build Status](https://github.com/rameshsunkara/go-rest-api-example/actions/workflows/cibuild.yml/badge.svg)](https://github.com/rameshsunkara/go-rest-api-example/actions/workflows/cibuild.yml?query=+branch%3Amain)
-[![Go Report Card](https://goreportcard.com/badge/github.com/rameshsunkara/go-rest-api-example)](https://goreportcard.com/report/github.com/rameshsunkara/go-rest-api-example)
-[![codecov](https://codecov.io/gh/rameshsunkara/go-rest-api-example/branch/main/graph/badge.svg)](https://app.codecov.io/gh/rameshsunkara/go-rest-api-example)
-[![Go Version](https://img.shields.io/badge/Go-1.25-00ADD8?logo=go)](https://go.dev/)
+## Overview
 
-> A production-ready REST API boilerplate built with Go, featuring MongoDB integration, comprehensive middleware, flight recorder tracing, and modern development practices.
+This service exposes a single read-only HTTP endpoint for flight search.
 
-![Go REST Api](go-rest-api.svg)
+The `/v1/flights` endpoint accepts validated search criteria (origin, destination, departure date, passengers, cabin class, providers, ordering, and limit), queries multiple airline providers, normalizes their responses into a unified flight model, aggregates and sorts the results, and returns them in a consistent JSON format.
 
-## ✨ Highlights
+The API is stateless. Each request is processed independently and does not rely on server-side sessions. To reduce repeated computation for identical searches, the API supports short-lived HTTP caching using `ETag` and `Cache-Control` headers.
 
-- 🚀 **Production-Ready**: Graceful shutdown, health checks, structured logging
-- 🔒 **Security-First**: OWASP compliant, multi-tier auth, security headers
-- 📊 **Observability**: Flight recorder tracing, Prometheus metrics, pprof profiling
-- 🧪 **Test Coverage**: 70%+ coverage threshold with parallel testing
-- 🐳 **Docker-Ready**: Multi-stage builds with BuildKit optimization
-- 📝 **Well-Documented**: OpenAPI 3 specification with Postman collection
+The response always includes:
 
-## 🚀 Quick Start
+* The effective search criteria used for the request
+* Metadata describing provider execution and performance
+* A list of matching flights in a normalized structure
 
-```bash
-# Clone and start
-git clone https://github.com/rameshsunkara/go-rest-api-example.git
-cd go-rest-api-example
-make start
+This API is designed for backend consumption and focuses on correctness, predictable behavior, and clear trade-offs rather than UI concerns or long-term persistence.
 
-# Your API is now running at http://localhost:8080
-curl http://localhost:8080/healthz
+## Requirements
+
+### Core Functionality
+
+1. **Aggregate Flight Data from Multiple Sources**
+
+   * Fetch flight data from multiple airline/provider APIs (mocked).
+   * Normalize heterogeneous responses into a unified flight format.
+   * Handle varying response structures and optional/missing fields.
+
+2. **Search & Filter Capabilities**
+
+   * Search by origin, destination, and departure date.
+   * Optional filters:
+
+     * Price range
+     * Number of stops
+     * Departure and arrival time
+     * Airlines
+     * Total duration
+   * Sorting options:
+
+     * Price (lowest/highest)
+     * Duration (shortest/longest)
+     * Departure time
+     * Arrival time
+
+3. **Price Comparison & Ranking**
+
+   * Compare prices across providers for identical flights.
+   * Calculate total trip duration including layovers.
+   * Rank flights using “best value” combining price and convenience.
+
+4. **Handle Data Inconsistencies**
+
+   * Normalize time formats and time zones.
+   * Validate flight data (e.g., arrival after departure).
+   * Handle missing optional fields gracefully.
+
+### Technical Requirements
+
+* Clean, production-ready code with proper error handling.
+* Clear separation of concerns (providers, aggregation, filtering, caching).
+* Efficient performance and complexity-aware implementation.
+* Documented setup, usage, and API behavior in a README.
+
+### Mock Provider Behavior
+
+* **Garuda Indonesia**: Fast response (50–100 ms).
+* **Lion Air**: Medium response (100–200 ms).
+* **Batik Air**: Slower response (200–400 ms).
+* **AirAsia**: Fast but occasionally fails (90% success rate, 50–150 ms).
+
+### Constraints
+
+* Any libraries or packages are allowed.
+* Backend-only implementation; no UI required.
+* Provider APIs should be mocked; no actual HTTP calls.
+
+### Optional / Bonus Features
+
+* Implement “best value” scoring (price + convenience).
+* Support round-trip searches.
+* Proper timezone conversions (WIB, WITA, WIT).
+* Rate limiting for provider APIs.
+* Retry logic with exponential backoff for failed calls.
+* Currency display formatting (IDR with thousands separator).
+* Parallel provider queries with timeout handling.
+* Multi-city search support.
+
+
+## API Design
+
+### Endpoint
+
+* **Method:** GET
+* **Path:** `/v1/flights`
+* **Description:** Search for flights across multiple airline providers with filtering, sorting, and aggregation.
+
+### Query Parameters
+
+| Parameter      | Type    | Required | Description                                | Constraints / Validation                                                   |
+| -------------- | ------- | -------- | ------------------------------------------ | -------------------------------------------------------------------------- |
+| origin         | string  | yes      | IATA code of the departure airport         | 3 uppercase letters (`^[A-Z]{3}$`)                                         |
+| destination    | string  | yes      | IATA code of the arrival airport           | 3 uppercase letters (`^[A-Z]{3}$`)                                         |
+| departure_date | string  | yes      | Date of departure                          | ISO date format (`YYYY-MM-DD`)                                             |
+| passengers     | integer | no       | Number of passengers                       | 1–1000, default 1                                                          |
+| cabin_class    | string  | no       | Cabin class (economy, business, etc.)      | Optional                                                                   |
+| providers      | array   | no       | List of airline providers to query         | Allowed values: `all`, `airasia`, `batikair`, `garudaindonesia`, `lionair` |
+| order_by       | string  | no       | Sorting strategy                           | `default` or `best_value`                                                  |
+| limit          | integer | no       | Maximum number of flight results to return | 1–100                                                                      |
+
+### Request Example
+
+```
+GET /v1/flights?origin=CGK&destination=DPS&departure_date=2025-12-15&passengers=2&cabin_class=economy&providers=airasia,garudaindonesia&order_by=best_value&limit=10
 ```
 
-## 📋 Table of Contents
+### Response Schema
 
-- [Features](#-key-features)
-- [Architecture](#️-architecture)
-- [Getting Started](#-getting-started)
-- [Available Commands](#-available-commands)
-- [Tools & Stack](#-tools--stack)
-- [Contributing](#contribute)
+* **search_criteria**: Echoes the effective search parameters.
+* **metadata**: Includes total results, provider success/failure, search time, and cache hit.
+* **flights**: List of flights with normalized fields:
 
-## 🎯 Key Features
+  * `id`, `provider`, `airline` (name + code), `flight_number`
+  * `departure` and `arrival` (airport, city, datetime, timestamp)
+  * `duration` (total minutes + formatted string)
+  * `stops`, `price` (amount + currency), `available_seats`, `cabin_class`
+  * Optional: `aircraft`, `amenities`, `baggage` (carry-on + checked)
 
-### API Features
+### Response Example
 
-1. **OWASP Compliant Open API 3 Specification**: Refer to [OpenApi-v1.yaml](./OpenApi-v1.yaml) for details.
-2. **Production-Ready Health Checks**:
-   - `/healthz` endpoint with proper HTTP status codes (204/424)
-   - Database connectivity validation
-   - Dependency health monitoring
-3. **Comprehensive Middleware Stack**:
-   - **Request Logging**: Structured logging with request correlation
-   - **Authentication**: Multi-tier auth (external/internal APIs)
-   - **Request ID Tracing**: End-to-end request tracking
-   - **Panic Recovery**: Graceful error handling and recovery
-   - **Security Headers**: OWASP-compliant security header injection
-   - **Query Validation**: Input validation and sanitization
-   - **Compression**: Automatic response compression (gzip)
-4. **Flight Recorder Integration**: Automatic trace capture for slow requests using Go 1.25's built-in flight recorder.
-5. **Standardized Error Handling**: Consistent error response format across all endpoints
-6. **API Versioning**: URL-based versioning with backward compatibility
-7. **Internal vs External APIs**: Separate authentication and access controls
-8. **Model Separation**: Clear distinction between internal and external data representations
-
-### Go Application Features
-
-1. **Configuration Management**: Environment-based configuration with validation
-2. **Graceful Shutdown**: Proper signal handling with resource cleanup and connection draining
-3. **Production-Ready MongoDB Integration**:
-   - Connection pooling and health checks
-   - Functional options pattern for flexible configuration
-   - SRV and replica set support
-   - Credential management via sidecar files
-   - Query logging for debugging
-4. **Comprehensive Health Checks**: `/healthz` endpoint with database connectivity validation
-5. **Structured Logging**: Zero-allocation JSON logging with request tracing
-6. **Secrets Management**: Secure credential loading from sidecar files
-7. **Effective Mocking**: Interface-based design enabling comprehensive unit testing
-8. **Database Indexing**: Automatic index creation for optimal query performance
-9. **Idiomatic Go Architecture**: Clean separation of concerns with dependency injection
-10. **Parallel Testing**: Race condition detection with atomic coverage reporting
-11. **Context-Aware Operations**: Proper context propagation for cancellation and timeouts
-12. **Resource Management**: Automatic cleanup of connections and resources
-
-### Tooling
-
-1. **Dockerized Environment**: Facilitates service deployment using DOCKER_BUILDKIT.
-2. **Makefile**: Automates common tasks for developers.
-3. **GitHub Actions**: Automates building, testing, code coverage reporting, and enforces the required test coverage threshold.
-4. **Multi-Stage Docker Build**: Accelerates build processes.
-
-## 🏗️ Architecture
-
-### 📁 Folder Structure
-
-```text
-go-rest-api-example/
-├── main.go
-├── internal/           # Private application code
-│   ├── config/         # Configuration management
-│   ├── db/             # Database repositories and data access
-│   ├── errors/         # Application error definitions
-│   ├── handlers/       # HTTP request handlers
-│   ├── middleware/     # HTTP middleware components
-│   ├── models/         # Domain models and data structures
-│   ├── server/         # HTTP server setup and lifecycle
-│   ├── utilities/      # Internal utilities
-│   └── mockData/       # Test and development data
-├── pkg/                # Public packages (can be imported)
-│   ├── logger/         # Structured logging utilities
-│   └── mongodb/        # MongoDB connection management
-├── localDevelopment/   # Local dev setup (DB init scripts, etc.)
-├── Makefile            # Development automation
-├── Dockerfile          # Container image definition
-├── docker-compose.yaml # Local development services
-├── OpenApi-v1.yaml     # API specification
-└── OpenApi-v1.postman_collection.json
+```json
+{
+  "search_criteria": {
+    "origin": "CGK",
+    "destination": "DPS",
+    "departure_date": "2025-12-15",
+    "passengers": 2,
+    "cabin_class": "economy",
+    "order_by": "best_value",
+    "providers": "airasia,garudaindonesia",
+    "limit": 10
+  },
+  "metadata": {
+    "total_results": 5,
+    "providers_queried": 2,
+    "providers_succeeded": 2,
+    "providers_failed": 0,
+    "search_time_ms": 85,
+    "cache_hit": false
+  },
+  "flights": [
+    {
+      "id": "QZ7250_AirAsia",
+      "provider": "AirAsia",
+      "airline": {"name": "AirAsia", "code": "QZ"},
+      "flight_number": "QZ7250",
+      "departure": {"airport": "CGK", "city": "Jakarta", "datetime": "2025-12-15T08:00:00+07:00", "timestamp": 1765785600},
+      "arrival": {"airport": "DPS", "city": "Bali", "datetime": "2025-12-15T12:20:00+08:00", "timestamp": 1765798800},
+      "duration": {"total_minutes": 260, "formatted": "4h 20m"},
+      "stops": 1,
+      "price": {"amount": 485000, "currency": "IDR"},
+      "available_seats": 88,
+      "cabin_class": "economy",
+      "aircraft": null,
+      "amenities": null,
+      "baggage": {"carry_on": "Cabin baggage only", "checked": "Additional fee"}
+    }
+  ]
+}
 ```
 
-### ➡️ Control Flow
+### Error Responses
+
+| HTTP Status | Description           | Schema     |
+| ----------- | --------------------- | ---------- |
+| 400         | Invalid request       | `APIError` |
+| 500         | Internal server error | `APIError` |
+
+**APIError Schema**
+
+* `httpStatusCode`: HTTP status code
+* `debugId`: Optional internal ID for debugging
+* `message`: Human-readable error message
+* `errorCode`: Machine-readable error code
+
+Example:
+
+```json
+{
+  "httpStatusCode": 400,
+  "debugId": "abc123",
+  "message": "Invalid origin code",
+  "errorCode": "INVALID_ORIGIN"
+}
+```
+
+## Search Behavior
+
+The search behavior in this code performs the following steps for each provider:
+
+1. **Simulated Provider Query**
+   Each provider function (`searchAirAsiaDummy`, `searchBatikAirDummy`, `searchGarudaIndonesiaDummy`, `searchLionAirDummy`) simulates API latency using `time.Sleep` and sometimes introduces a random failure.
+
+2. **Filter by Search Parameters**
+
+   * **Origin & Destination**: Flights are excluded if they do not match the requested `Origin` and `Destination`.
+   * **Departure Date**: Flights are matched by date, taking into account the user's timezone.
+   * **Cabin Class**: Flights are filtered if the requested cabin class does not match the flight’s class.
+   * **Passenger Count**: Flights with fewer available seats than requested are excluded.
+
+3. **Normalize Provider Data**
+   Each provider’s native flight structure is mapped to a unified `external.FlightResult` structure, which includes:
+
+   * Flight ID and Provider
+   * Airline name and code
+   * Flight number
+   * Departure and arrival information (`Airport`, `City`, `DateTime`, `Timestamp`)
+   * Duration (total minutes and formatted string)
+   * Stops or connections count
+   * Price and currency
+   * Available seats
+   * Cabin class
+   * Aircraft and amenities
+   * Baggage info (carry-on, checked)
+
+4. **Parse & Convert Specific Fields**
+
+   * Baggage weights are extracted from strings for Batik Air.
+   * Flight durations are calculated by subtracting departure from arrival time.
+   * Stops or layovers are counted from provider-specific fields.
+   * Airline codes are extracted from flight numbers if needed.
+
+5. **Return Consolidated Results**
+   Each function returns a slice of normalized `external.FlightResult` matching the search criteria. This allows multiple provider results to be aggregated consistently.
+
+6. **Caching & Concurrency** (mentioned in package comment, though not shown in these functions)
+
+   * Results are likely cached for short-term reuse.
+   * Queries can run concurrently for multiple providers to reduce search latency.
+
+The overall behavior ensures a consistent, provider-agnostic search experience while respecting filters like origin, destination, date, passengers, and cabin class.
 
 ```mermaid
-flowchart LR
-   Request e1@==> Server
-   e1@{ animate: true }
-   Server e2@==> Router
-   e2@{ animate: true }
-   M@{ shape: processes, label: "Middlewares" }
-   Router e3@==> M
-   e3@{ animate: true }
-   C@{ shape: processes, label: "Handlers" }
-   M e4@==> C
-   e4@{ animate: true }
-   R@{ shape: processes, label: "Repos(DAO)" }
-   C e5@==> R
-   e5@{ animate: true }
-   id1[(Database)]
-   R e6@==> id1
-   e6@{ animate: true }
+flowchart TD
+    A[User Input: Origin, Destination, Date, Passengers, Cabin Class] --> B[Parallel Queries to Providers]
+    B --> B1[AirAsia Search]
+    B --> B2[Batik Air Search]
+    B --> B3[Garuda Indonesia Search]
+    B --> B4[Lion Air Search]
+    
+    B1 --> C[Filter: Origin, Destination, Date, Cabin Class, Seats]
+    B2 --> C
+    B3 --> C
+    B4 --> C
+    
+    C --> D[Normalize Provider Data to FlightResult]
+    D --> E[Aggregate All Provider Results]
+    E --> F[Sort & Apply Limit]
+    F --> G[Return Consolidated Search Results to User]
 ```
-
-1. **Request**: Server receives the incoming request.
-2. **Server**: Server processes the request and forwards it to the router.
-3. **Router**: Router directs the request to the appropriate middleware(s).
-4. **Middlewares**: The middlewares handle various tasks such as logging, authentication, security headers, tracing etc.,
-5. **Handlers**: The request is passed to the appropriate handler, which validates the request and forwards it to the repository layer.
-6. **Repos(DAO)**: The repository layer communicates with the database to perform CRUD operations.
 
 ## 🚀 Getting Started
 
@@ -152,164 +265,30 @@ flowchart LR
 
 - Docker and [Docker Compose](https://docs.docker.com/compose/install/)
 - Make
+- Go
 
 ### Start the Application
 
 ```bash
-git clone https://github.com/rameshsunkara/go-rest-api-example.git
-cd go-rest-api-example
+git clone https://github.com/koponk04/bookcabin-coding-test.git
+cd bookcabin-coding-test
 make start
 ```
 
 Your API is now running at `http://localhost:8080`
 
 **Try it out:**
-```bash
-curl http://localhost:8080/api/v1/healthz
-curl http://localhost:8080/api/v1/orders
-```
 
-## 📟 Available Commands
+Visit the swagger UI : http://localhost:8080/swagger/index.html
 
-### Essential Commands
+## Notes
 
-```makefile
-start                          Start all necessary services and API server
-run                            Run the API server (requires dependencies running)
-setup                          Start only dependencies (MongoDB)
-test                           Run tests with coverage
-```
+I didn’t have any prior Go projects, so I started learning Go from scratch using the template at https://github.com/rameshsunkara/go-rest-api-example. The full README is available here: https://github.com/rameshsunkara/go-rest-api-example/blob/main/README.md.
 
-### Development Commands
+Reasons for choosing this template:
 
-```makefile
-lint                           Run the linter
-lint-fix                       Run the linter and fix issues
-trace                          Analyze a trace file (usage: make trace TRACE_FILE=./traces/slow-request-GET-orders-1234567890.trace)
-clean                          Clean all Docker resources (keeps database data)
-clean-all                      Clean all Docker resources including volumes (removes database data)
-coverage                       Generate and display the code coverage report
-```
-
-### CI/CD Commands
-
-```makefile
-build                          Build the API server binary
-ci-coverage                    Check if test coverage meets the threshold
-format                         Format Go code
-version                        Display the current version of the API server
-```
-
-### Docker Commands
-
-```makefile
-docker-build                   Build the Docker image
-docker-start                   Build and run the Docker container
-docker-clean                   Clean all Docker resources
-```
-
-> 💡 **Tip**: Run `make help` to see all available commands.
-
-### Additional Prerequisites for Development
-
-- [golangci-lint](https://golangci-lint.run/welcome/install/#local-installation) - For linting
-- [docker-buildx](https://docs.docker.com/buildx/working-with-buildx/) - For multi-platform builds
-
-## 🛠 Tools & Stack
-
-| Category | Technology |
-|----------|-----------|
-| **Web Framework** | [Gin](https://github.com/gin-gonic/gin) |
-| **Logging** | [zerolog](https://github.com/rs/zerolog) |
-| **Database** | [MongoDB](https://www.mongodb.com/) |
-| **Container** | [Docker](https://www.docker.com/) + BuildKit |
-| **Tracing** | Go 1.25 Flight Recorder |
-| **Profiling** | [pprof](https://golang.org/pkg/net/http/pprof/) |
-
-## 📚 Additional Resources
-
-### Roadmap
-
-<details>
-<summary>Click to expand planned features</summary>
-
-- [ ] Add comprehensive API documentation with examples
-- [ ] Implement database migration system
-- [ ] Add distributed tracing (OpenTelemetry integration)
-- [ ] Add metrics collection and Prometheus integration
-- [ ] Add git hooks for pre-commit and pre-push
-- [ ] Implement all remaining OWASP security checks
-
-</details>
-
-### Nice to Have
-
-<details>
-<summary>Future enhancements</summary>
-
-- **Enhanced Data Models**: Add validation, relationships, and business logic
-- **Cloud Deployment**: Kubernetes manifests and Helm charts
-- **Advanced Monitoring**: APM integration, alerting, and dashboards
-- **Caching Layer**: Redis integration for performance optimization
-- **Multi-database Support**: PostgreSQL, CockroachDB adapters
-- **Performance Testing**: Load testing scenarios and benchmarks
-
-</details>
-
-### References
-
-- [gin-boilerplate](https://github.com/Massad/gin-boilerplate)
-- [go-rest-api](https://github.com/qiangxue/go-rest-api)
-- [go-base](https://github.com/dhax/go-base)
-
-## 🤝 Contribute
-
-Contributions are welcome! Here's how you can help:
-
-- 🐛 **Found a bug?** [Open an issue](https://github.com/rameshsunkara/go-rest-api-example/issues)
-- 💡 **Have a feature idea?** [Start a discussion](https://github.com/rameshsunkara/go-rest-api-example/discussions)
-- 🔧 **Want to contribute code?** Fork the repo and submit a PR
-
-## 📖 Why This Project?
-
-After years of developing Full Stack applications using ReactJS and JVM-based languages, I found existing Go boilerplates were either too opinionated or too minimal. 
-
-In the age of Copilot and Cursor, you might wonder: "Why another REST API boilerplate?"
-Fair question. But this isn't just another "Hello World" REST API—this is about building for **enterprise**.
-
-### What Makes It Different
-
-This project strikes a balance between simplicity and production-readiness:
-
-✅ **Just Right**: Not too bloated, not too minimal  
-✅ **Best Practices**: Follows Go idioms and patterns  
-✅ **Production-Tested**: Battle-tested patterns from real-world applications  
-✅ **Flexible**: Easy to customize for your specific needs  
-
-### Beyond Performance: Building for Enterprise
-
-In enterprise software, it's not always about raw performance alone. It's about building systems that:
-
-- **Scale with your team**: Code that's readable by engineers at all skill levels, not just the most experienced
-- **Enable safe changes**: Clear boundaries between components so changes don't cascade unexpectedly, with each layer independently testable
-- **Prevent bad practices**: Built-in guardrails that guide developers toward correct patterns
-- **Simplify troubleshooting**: When issues hit production (and they will), you can diagnose them quickly
-- **Measure what matters**: Easy performance profiling and metrics collection without major refactoring
-- **Support evolution**: Adding new features doesn't require rewriting existing code
-- **Delight developers**: New team members become productive in minutes, not days
-
-### What This Is NOT
-
-❌ A complete e-commerce solution
-❌ A framework that does everything for you
-❌ The only way to structure a Go API
-
-**This is a solid foundation to build upon.** Take what you need, leave what you don't.
-
----
-
-<div align="center">
-
-**⭐ If you find this helpful, please consider giving it a star! ⭐**
-
-</div>
+- **Production-Ready**: Includes graceful shutdown, health checks, and structured logging.  
+- **Security-Focused**: OWASP-compliant, multi-tier authentication, and security headers.  
+- **Observability**: Flight recorder tracing, Prometheus metrics, and pprof profiling.  
+- **Test Coverage**: 70%+ coverage with parallel testing support.  
+- **Docker-Ready**: Optimized multi-stage builds using BuildKit.
