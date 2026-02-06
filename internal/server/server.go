@@ -20,6 +20,8 @@ import (
 	"github.com/rameshsunkara/go-rest-api-example/pkg/flightrecorder"
 	"github.com/rameshsunkara/go-rest-api-example/pkg/logger"
 	"github.com/rameshsunkara/go-rest-api-example/pkg/mongodb"
+	swaggerFiles "github.com/swaggo/files"
+	ginSwagger "github.com/swaggo/gin-swagger"
 )
 
 const (
@@ -126,6 +128,11 @@ func WebRouter(svcEnv *config.ServiceEnvConfig, lgr logger.Logger, dbMgr mongodb
 		return nil, ordersRepoErr
 	}
 
+	flightsRepo, flightsRepoErr := db.NewFlightsRepo(lgr)
+	if flightsRepoErr != nil {
+		return nil, flightsRepoErr
+	}
+
 	// This is a dev mode only endpoint (route) to seed the local db
 	if utilities.IsDevMode(svcEnv.Environment) {
 		if seed, seedHandlerErr := handlers.NewDataSeedHandler(lgr, ordersRepo); seedHandlerErr != nil {
@@ -148,5 +155,26 @@ func WebRouter(svcEnv *config.ServiceEnvConfig, lgr logger.Logger, dbMgr mongodb
 	ordersGroup.GET("/:id", ordersHandler.GetByID)
 	ordersGroup.POST("", ordersHandler.Create)
 	ordersGroup.DELETE("/:id", ordersHandler.DeleteByID)
+
+	// Routes - Search
+	externalAPIV1Grp := router.Group("/v1")
+	// externalAPIV1Grp.Use(middleware.AuthMiddleware()) // // if we want to add auth middleware to the search group
+	externalAPIV1Grp.Use(middleware.QueryParamsCheckMiddleware(lgr))
+	flightsGroup := externalAPIV1Grp.Group("flights")
+	flightsHandler, flightsHandlerErr := handlers.NewFlightsHandler(lgr, flightsRepo)
+	if flightsHandlerErr != nil {
+		return nil, flightsHandlerErr
+	}
+	flightsGroup.GET("", flightsHandler.Search)
+
+	// Serve raw Swagger spec
+	router.StaticFile("/swagger.yaml", "docs/swagger.yaml")
+
+	// Swagger UI
+	router.GET("/swagger/*any", ginSwagger.WrapHandler(
+		swaggerFiles.Handler,
+		ginSwagger.URL("/swagger.yaml"),
+	))
+
 	return router, nil
 }
